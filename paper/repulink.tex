@@ -1,0 +1,438 @@
+\section{The RepuLink Model}
+\label{sec:model}
+This section presents the formal foundations of our model, including computation of reputation, propagation of interaction feedback and endorsements, and accountability for strategic reporting. Formal proofs are provided in repository~\footnote{\url{https://anonymous.4open.science/r/RepuLink/Proof_for_RepuLink.pdf}}.
+
+A \emph{trust and reputation network} is a three-layered directed graph $\mathcal{G} = (\mathcal{V}, \mathcal{E}, \mathcal{I}, \mathcal{F})$, where $\mathcal{V}$ is a set of $N$ nodes, and $\mathcal{E}$, $\mathcal{I}$, and $\mathcal{F}$ are three layers of directed edges.
+The first layer, $\mathcal{E} \subseteq \mathcal{V} \times \mathcal{V}$, consists of \emph{endorsement} relationships; intuitively, an edge $(i,j)$ is in $\mathcal{E}$ if node $i$ ``endorses'' or ``vouches for'' the integrity of node $j$.
+An \emph{endorsement confidence} function $\epsilon:\mathcal{E} \rightarrow (0,1]$ assigns to each edge $(i,j) \in \mathcal{E}$ a weight, $\epsilon(i,j)$, that quantifies the endorsement strength from node $i$ to node $j$.
+The second layer, $\mathcal{I} \subseteq \mathcal{V} \times \mathcal{V}$, captures the underlying \emph{interaction} relationships between nodes.
+An edge $(i,j) \in \mathcal{I}$ indicates that node $i$ has interacted with node $j$ and may possess evidence about the outcome of that interaction.
+The third layer, $\mathcal{F} \subseteq \mathcal{V} \times \mathcal{V}$, captures the \emph{rating feedback} submitted after interactions.
+A feedback mapping function, $\phi:\mathcal{F} \rightarrow \mathbb{R}_{\geq 0} \times \mathbb{R}_{\geq 0}$, assigns to each rating edge $(i,j) \in \mathcal{F}$ a pair of reported scores, $\phi(i,j) = (\tilde{p}_{ij}, \tilde{n}_{ij})$, where $\tilde{p}_{ij}$ represents the cumulative positive feedback and $\tilde{n}_{ij}$ represents the cumulative negative feedback that node $i$ reports about node $j$.
+All endorsements, interaction receipts, submitted ratings, and audit outcomes are assumed to be recorded in a tamper-evident append-only log, such as a DAG-based distributed ledger.
+This logging layer provides immutability, timestamping, and non-repudiation; it does not by itself determine whether a rating is truthful.
+The \emph{reputation value} of a node is constructed by integrating endorsement evidence and reliability-adjusted rating feedback, as in Fig.~\ref{fig:repulink}.
+
+\begin{figure}
+    \centering
+    \includegraphics[width=0.8\linewidth]{figures/Repulink.pdf}
+    \caption{RepuLink Model.
+    \textcircled{1}~B performed badly in Layer~2 and received negative feedback from~C.
+    A will update its endorsement confidence to~B in Layer~1; moreover, A's reputation will be penalized (the red dashed arrow).
+    \textcircled{2}~represents the reputation updating based on knowledge of endorsements, interactions, and reported feedback.
+    The feedback layer $\mathcal{F}$ records submitted ratings and supports subsequent audit-based reporting accountability.}
+    \label{fig:repulink}
+    \vspace{-0.5cm}
+\end{figure}
+
+\subsection{Endorsement Network}
+\label{subsec:endorsement}
+Given an endorsement layer $\mathcal{E}$ and its endorsement confidence function $\epsilon$, the endorsement strengths are represented by a matrix $\hat{E} \in \mathbb{R}^{N \times N}$, where an element $\hat{E}_{ij} = \epsilon(i,j)$ if $(i,j) \in \mathcal{E}$, and $\hat{E}_{ij} = 0$ otherwise.
+A value of $\hat{E}_{ij}=0$ indicates no endorsement from node \(i\) (endorser) to node \(j\) (endorsee) (i.e., $(i,j) \notin \mathcal{E}$), while $\hat{E}_{ij}=1$ indicates a strong endorsement.
+We normalize the endorsement as:
+\begin{equation} \label{eq:normalized_endorsement}
+E_{ij} = \frac{\hat{E}_{ij}}{\sum_{k} \hat{E}_{ik} + c}, \text{ where } E \in \mathbb{R}^{N \times N} \text{ and } \Vert E^{\top} \Vert_1 = 1.
+\end{equation}
+Here, \(c\) is a small positive constant (\(0 < c \ll 1\)) introduced to ensure numerical stability and prevent division-by-zero errors.
+
+
+\subsection{Interaction Network}
+\label{subsec:interaction}
+The interaction layer $\mathcal{I}$ records the occurrence of service, transaction, or communication events between nodes.
+Unlike the feedback layer, the interaction layer represents the event being evaluated rather than the rating submitted about that event.
+For an interaction from node \(i\) to node \(j\), we use $x_{ij}^{+}$ and $x_{ij}^{-}$ to denote the cumulative positive and negative interaction outcomes that can be established from local receipts, dispute records, protocol logs, or other audit evidence.
+These outcome records need not be globally observable for every interaction.
+They are used to support partial auditing of submitted ratings, while reputation computation itself relies on the rating feedback after it has been adjusted by reporting reliability, as defined in Sec.~\ref{subsec:feedback}.
+This separation is important because a poor interaction outcome and a dishonest rating report are different forms of behavior: the former concerns the service provider, whereas the latter concerns the rater.
+
+\subsection{Rating Feedback Network}
+\label{subsec:feedback}
+The rating feedback layer $\mathcal{F}$ records the feedback that nodes submit after interactions.
+By aggregating the rating feedback from node \(i\) (the rater) to node \(j\) (the ratee), we get $\phi(i,j) = (\tilde{p}_{ij},\tilde{n}_{ij})$.
+The tilde notation indicates that these are \emph{reported} positive and negative feedback scores, which may be truthful, noisy, or strategically manipulated.
+
+To account for dishonest reporting, RepuLink maintains a reporting reliability score $q_i \in [q_{\min},1]$ for each rater \(i\), where $q_{\min} > 0$ is a lower bound that prevents a single audit decision from fully removing a node from the system.
+The reliability score is updated from audit evidence rather than from an assumed perfect detector.
+Let $a_i$ be the number of reports by node \(i\) that have been audited, and let $m_i$ be the number of audited reports that conflict with the available interaction evidence in $\mathcal{I}$.
+We define:
+\begin{small}
+\begin{equation}
+    q_i = q_{\min} + (1-q_{\min})\exp\left(-\eta \frac{m_i}{a_i+c}\right),
+    \quad \eta > 0,
+    \label{eq:reporting_reliability}
+\end{equation}
+\end{small}
+where $\eta$ controls the sensitivity of reporting reliability to audit mismatches.
+When no audited mismatch is observed, $q_i$ remains close to one; as the audited mismatch rate increases, $q_i$ decreases smoothly toward $q_{\min}$.
+In practice, the audit evidence can be supported by an append-only log, a DAG-based distributed ledger, signed receipts, or dispute records.
+The model therefore assumes that reports are \emph{auditable} for a subset of interactions, not that dishonest ratings can be detected magically or universally.
+At each time slot, interactions and submitted ratings are first committed to the log, a subset of ratings is audited against available interaction evidence, and the resulting reliability scores are used to filter feedback before reputation is updated.
+
+We first compute the reported local feedback score:
+\begin{small}
+\begin{equation}
+    \hat{F}_{ij} = \frac{\tilde{p}_{ij} - \tilde{n}_{ij}}{\tilde{p}_{ij} + \tilde{n}_{ij} + c}.
+    \label{eq:reported_feedback}
+\end{equation}
+\end{small}
+As in prior trust and reputation systems~\cite{kamvar2003eigentrust,awasthi2020absolutetrust}, negative feedback has a strong effect because $\tilde{n}_{ij}$ both decreases the numerator and increases the denominator.
+The row-normalized reported feedback matrix is:
+\begin{small}
+\begin{equation}
+    F_{ij} = \frac{\max(\hat{F}_{ij},0)}{\sum_k \max(\hat{F}_{ik},0) + c},  \text{ where } F \in \mathbb{R}^{N \times N}.
+    \label{eq:normalized_feedback}
+\end{equation}
+\end{small}
+
+Reporting reliability is then used to convert submitted feedback into an effective trustworthiness matrix.
+Let $Q=\mathrm{diag}(q_1,\dots,q_N)$ be the diagonal matrix of rater reliabilities, let $I_N$ be the $N \times N$ identity matrix, and let $U$ be a neutral row-stochastic prior matrix, e.g.,
+$U_{ij}=\frac{\mathbf{1}\{i\neq j\}}{N-1}$.
+We define the \textit{reliability-adjusted trustworthiness} matrix as:
+\begin{small}
+\begin{equation}
+    T = QF + (I_N-Q)U.
+    \label{eq:reliability_adjusted_trustworthiness}
+\end{equation}
+\end{small}
+Thus, a reliable rater's feedback is used nearly as reported, while an unreliable rater's targeted influence is gradually replaced by a neutral prior.
+This design keeps rating feedback useful when it is reliable, but prevents low-reliability raters from injecting arbitrary positive or negative reputation signals.
+The neutral prior \(U\) preserves stochasticity while removing the targeted influence of unreliable raters; it replaces untrusted reports with non-informative mass rather than allowing low-reliability reports to steer reputation propagation.
+Because \(F\) and \(U\) are row-stochastic and \(q_i \in [q_{\min},1]\), the reliability-adjusted trustworthiness satisfies \(T_{ij}\in[0,1]\), and each row of \(T\) remains stochastic.
+When all reports are trusted, $q_i=1$ for all \(i\), and Eq.~\eqref{eq:reliability_adjusted_trustworthiness} reduces to $T=F$, recovering the original RepuLink trustworthiness construction.
+For aggregate evidence counts, we combine reporting reliability with the rater's current reputation.
+Because negative feedback and positive feedback play different incentive roles in BEPP and BERP, we distinguish between two credibility weights:
+\begin{small}
+\begin{align}
+    \omega_i^- &:= R_i h_-(q_i), \quad h_-(q_i)=q_i, \label{eq:negative_rating_credibility}\\
+    \omega_i^+ &:= R_i h_+(q_i), \quad h_+(q_i)=q_i \mathbf{1}\{q_i \geq \tau_B\}, \quad \tau_B \in [q_{\min},1].
+    \label{eq:positive_rating_credibility}
+\end{align}
+\end{small}
+The factor $q_i$ captures reporting behavior, while $R_i$ preserves the original reputation-weighting that limits the influence of low-reputation or newly created accounts.
+The negative-feedback credibility $\omega_i^-$ uses continuous reliability weighting, so reports from less reliable raters are smoothly downweighted.
+The positive-feedback credibility $\omega_i^+$ is stricter: positive reports are allowed to trigger BERP rewards only after the rater's reporting reliability exceeds the threshold $\tau_B$.
+This asymmetric gate prevents low-reliability raters from creating collusive positive reward signals, while still allowing reliable raters to contribute positive evidence.
+
+\subsection{Reputation Function}
+\label{subsec:reputation_function}
+In our framework, the \textit{reputation} of a network node (similar to what is known as \textit{global trust} in~\cite{kamvar2003eigentrust,awasthi2020absolutetrust}) is maintained by integrating knowledge from the endorsement layer and the reliability-adjusted feedback derived from the interaction and rating layers.
+The vector of node reputations at time $t$ is denoted by $R^{(t)} = (R_1^{(t)}, R_2^{(t)}, \dots, R_N^{(t)})^\top \in \mathbb{R}^N$.
+For each node $j$, the two propagated reputation estimates are combined through a \textit{per-node} mixing coefficient $\alpha_j \in [0,1]$: $\alpha_j$ weights the knowledge from reliability-adjusted trustworthiness and $(1-\alpha_j)$ weights that from endorsements.
+The rating layer $\mathcal{F}$ is not treated as a separate third propagation source; instead, it determines the effective trustworthiness matrix \(T\) through Eq.~\eqref{eq:reliability_adjusted_trustworthiness}.
+This choice avoids double-counting the same interaction evidence while allowing reporting accountability to affect the reputation calculation.
+
+We treat each propagated source as providing an independent estimate of node $j$'s latent reputation under a uniform $\mathrm{Beta}(1,1)$ prior, and quantify the confidence of each estimate by its posterior variance.
+The reliability-adjusted feedback layer carries separate positive and negative evidential streams, so we model it as a Beta--binomial posterior with continuously reliability-weighted counts
+\[
+\bar{\mathcal{P}}_j := \sum_i q_i R_i \tilde{p}_{ij},
+\quad
+\bar{\mathcal{N}}_j := \sum_i q_i R_i \tilde{n}_{ij},
+\]
+giving
+\begin{small}
+\begin{equation}
+    \sigma_T^2(j) = \frac{(\bar{\mathcal{P}}_j+1)(\bar{\mathcal{N}}_j+1)}{(\bar{\mathcal{P}}_j+\bar{\mathcal{N}}_j+2)^2 (\bar{\mathcal{P}}_j+\bar{\mathcal{N}}_j+3)}.
+    \label{eq:posterior-variance-T}
+\end{equation}
+\end{small}
+The endorsement layer, by contrast, is positive-only ($E_{ij} \in (0,1]$, with no negative endorsements anywhere in the model), so a positive/negative Beta split is not appropriate.
+We instead summarize the endorsement-derived evidence about $j$ by its reputation-weighted \textit{endorsement mass},
+\begin{small}
+\begin{equation}
+    \mathcal{M}_j := \sum_i E_{ij} R_i,
+    \label{eq:endorsement-mass}
+\end{equation}
+\end{small}
+which downweights endorsements from low-reputation accounts and aligns notationally with the reliability-adjusted feedback aggregates $\bar{\mathcal{P}}_j$ and $\bar{\mathcal{N}}_j$.
+We then anchor the endorsement-layer posterior variance at the same maximum-entropy point as the feedback layer and decay it at the standard $1/n$ rate of Bayesian evidence accumulation. Concretely, define $\sigma_{\max}^2 := \mathrm{Var}[\mathrm{Beta}(1,1)] = \frac{1}{4 \cdot 3} = \frac{1}{12}$, the prior variance of the uniform $\mathrm{Beta}(1,1)$ on $[0,1]$ (equivalently, the variance of the continuous uniform distribution $\mathrm{U}(0,1)$). The endorsement-layer posterior variance is
+\begin{small}
+\begin{equation}
+    \sigma_E^2(j) = \frac{\sigma_{\max}^2}{1 + \mathcal{M}_j} = \frac{1}{12 \, (1 + \mathcal{M}_j)},
+    \label{eq:posterior-variance-E}
+\end{equation}
+\end{small}
+which equals $\sigma_{\max}^2 = \frac{1}{12}$ at $\mathcal{M}_j = 0$ (matching the prior with no evidence) and decays as $\Theta(1/\mathcal{M}_j)$ as endorsement mass accumulates.
+Both posterior variances are bounded above by $\sigma_{\max}^2 = \frac{1}{12}$, and both attain that bound exactly when their propagated source carries no evidence ($\bar{\mathcal{P}}_j = \bar{\mathcal{N}}_j = 0$ on the feedback side, $\mathcal{M}_j = 0$ on the endorsement side).
+The reputation-weighting in $\bar{\mathcal{P}}_j$, $\bar{\mathcal{N}}_j$, and $\mathcal{M}_j$ provides structural resistance to Sybil-style attacks: a coalition of low-reputation accounts cannot inflate either source's effective evidence count without first acquiring genuine reputation through honest interactions and reliable reporting.
+
+The per-node mixing coefficient is then the inverse-variance-weighted combination
+\begin{small}
+\begin{equation}
+    \alpha_j = \frac{\sigma_E^2(j)}{\sigma_T^2(j) + \sigma_E^2(j)},
+    \label{eq:adaptive-alpha}
+\end{equation}
+\end{small}
+whose optimality is formalized as Theorem~\ref{thm:bayesian-mixing} in Appendix~\ref{sec:adaptive-mixing}.
+Because both variances share the same prior anchor $\sigma_{\max}^2 = \mathrm{Var}[\mathrm{Beta}(1,1)] = \frac{1}{12}$ and live on the same bounded interval $[0, \sigma_{\max}^2]$, the two propagated sources are scale-matched by construction and Eq.~\eqref{eq:adaptive-alpha} requires no cross-layer scaling hyperparameter.
+
+At the initial stage (\(t = 0\)), there is an absence of interaction and rating history and thus no reliable trustworthiness scores.
+This is the \textit{cold-start} issue, commonly encountered by most trust and reputation management systems~\cite{tahta2015gentrust,meng2020truetrust}.
+Eq.~\eqref{eq:adaptive-alpha} alleviates this issue automatically: for a newly arrived node with $\bar{\mathcal{P}}_j = \bar{\mathcal{N}}_j = 0$ and $\mathcal{M}_j \approx 0$, both posterior variances equal $\sigma_{\max}^2 = \frac{1}{12}$ and $\alpha_j = 1/2$; as endorsement evidence accumulates, $\sigma_E^2(j)$ shrinks and $\alpha_j$ smoothly shifts toward endorsement-driven scoring during the cold-start window.
+Concretely, we initialize the reputation of node $j$ via $R_j^{(0)} = (1-\alpha_j) \sum_{k \in [1,N]} E_{kj} \frac{1}{N}$, where $\frac{1}{N}$ reflects the assumption that, in the absence of any prior information, all nodes are initialized with a uniform reputation of $\frac{1}{N}$.
+As reliable rating feedback accumulates over subsequent time slots, $\sigma_T^2(j)$ likewise shrinks, $\alpha_j$ migrates toward the trustworthiness layer, and the influence of the initial endorsement-based score diminishes.
+
+The reputation of node \(j\) at $t+1$ is:
+\begin{small}
+\begin{align*}
+R_j^{(t+1)}
+&= \alpha_j \sum_{i \in [1,N]} T_{ij} R_i^{(t)}
++ (1 - \alpha_j) \sum_{k \in [1,N]} E_{kj} R_k^{(t)} \\[8pt]
+&= \alpha_j [T^\top R^{(t)}]_j + (1 - \alpha_j) [E^\top R^{(t)}]_j \\[8pt]
+&= \left[ \bigl(\mathrm{diag}(\alpha) T^\top + \mathrm{diag}(\mathbf{1}-\alpha) E^\top\bigr) R^{(t)} \right]_j
+= \left[W R^{(t)}\right]_j. \numberthis
+\label{eq:reputation_vector}
+\end{align*}
+\end{small}
+The vector form is succinctly expressed as:
+\begin{small}
+\begin{equation}
+    R^{(t+1)} = W R^{(t)}, \quad \text{where} \quad W = \mathrm{diag}(\alpha)\, T^\top + \mathrm{diag}(\mathbf{1}-\alpha)\, E^\top,
+    \label{eq:reputation}
+\end{equation}
+\end{small}
+with $\alpha = (\alpha_1, \dots, \alpha_N)^{\top}$ defined elementwise by Eq.~\eqref{eq:adaptive-alpha} and $\mathbf{1}$ the all-ones vector.
+The operator $W$ is a non-negative convex combination of the reliability-adjusted trustworthiness matrix and the endorsement matrix, which preserves the convergence guarantees established in Appendix~\ref{sec:proof of convergence}.
+At any time point $t$, to ensure comparability and numerical stability, we project the reputation vector onto the non-negative \( \ell_1 \) simplex.
+That is, we always override the latest reputation vector by:
+\begin{small}
+\begin{equation}
+    R^{(t)} = \frac{\max\left( R^{(t)}, 0 \right)}{\left\| \max\left( R^{(t)}, 0 \right) \right\|_1 + c}.
+    \label{eq:reputation_normalization}
+\end{equation}
+\end{small}
+
+In dynamic network environments, node behavior is inherently transient: nodes join and depart, endorsements evolve, interactions continuously generate new outcomes, and rating feedback is submitted and audited over time.
+Consequently, the reputation calculation via Eq.~\eqref{eq:reputation} must adapt, consistently utilizing the latest effective endorsement matrix \( E \), the reliability-adjusted trustworthiness matrix \( T \), and the per-node mixing vector $\alpha$ to reflect current network conditions.
+We detail the processes for handling node arrivals and departures in Sec.~\ref{subsec:node arrival and departure}.
+Subsequently, we focus on internode interactions and rating reports, examining the distinct impacts of positive and negative feedback in Sec.~\ref{subsec:impact of interactions}.
+
+\subsection{Node Arrival and Departure}
+\label{subsec:node arrival and departure}
+\noindent
+\textbf{Arrivals of New Nodes.}
+At any time slot \(t\), new nodes may freely join the network.
+To assign a fair and explainable initial reputation for these newly joined nodes, we extend the endorsement network to take into account pre-existing, and potentially social, knowledge about node relationships and overcome the cold-start issue.
+RepuLink assigns an initial reputation to new nodes that is directly proportional to the collective reputation of their direct and indirect endorsers.
+This design ensures that nodes endorsed by high-reputation members receive a high initial score, while those backed by low-reputation members are assigned a correspondingly low score.
+We empirically validate this contextual assignment mechanism in Sec.~\ref{subsec:effectiveness evaluation}.
+Formally, given a trust and reputation network $\mathcal{G} = (\mathcal{V}, \mathcal{E}, \mathcal{I}, \mathcal{F})$, a newly joined node $j \notin \mathcal{V}$, a set of existing nodes $S_j \subseteq \mathcal{V}$ that endorse $j$, and a confidence function $\epsilon':S_j \rightarrow (0,1]$ that captures these endorsements, our trust and reputation network is updated as follows:
+
+\textit{Step 1: Endorsement Set Construction.}
+Add the new node $j$ to $\mathcal{V}$ (i.e., $\mathcal{V} := \mathcal{V} \cup \{j\}$).
+The endorsement layer $\mathcal{E}$ and confidence function $\epsilon$ are updated to include the new endorsements for $j$:
+$\mathcal{E} := \mathcal{E} \cup \{ (i,j) \mid i \in S_j \}$;
+$\epsilon := \epsilon \cup \epsilon'$.
+The new node initially has no interaction or rating history, so its feedback evidence counts are set to zero and its reporting reliability is initialized as $q_j=1$ until audit evidence becomes available.
+
+\textit{Step 2: Initial Reputation Calculation.}
+To assign an initial reputation for node $j$ based on endorsements, we utilize the endorsers' reputations at the current time slot $t$:
+$R_j^{(t)} = (1-\alpha) \sum_{i \in S_j} E_{ij} R_i^{(t)}$,
+where \( E_{ij} \) is the most current normalized endorsement from node \( i \) to node \( j \), and \( R_i^{(t)} \) is the reputation of endorser \( i \) at the current time slot $t$.
+The overall reputation vector $R^{(t)}$, now including $R_j^{(t)}$, is then normalized via Eq.~\eqref{eq:reputation_normalization}.
+
+\noindent
+\textbf{Departure of Nodes.}
+In decentralized networks, node departure is a common phenomenon.
+Our model handles this by preserving essential information in case nodes later rejoin the network.
+When a node leaves the network, its identity is not removed but marked as \textit{deactivated}.
+While a node is deactivated, it is excluded from consideration in the reputation computations of active network participants.
+All historical interaction, feedback, and audit data associated with the node are retained to preserve the integrity of the reputation history.
+Concurrently, endorsement relationships originating from or directed to the departing node are revoked.
+This reflects the principle that trust relations should not persist for inactive entities and ensures that no endorsement-based influence can propagate from a node that is no longer active.
+
+This design prevents the exploitation of dormant endorsements in future reputation updates.
+Moreover, by preserving deactivated identities and feedback records, we prevent nodes from re-entering the network under new identities to escape past negative behaviors or dishonest reports (\textit{i.e.}, white-washing attack).
+If a node attempts to rejoin the network, its previous identity can be reactivated or linked, thereby maintaining continuity in reputation and reporting accountability.
+The reactivated node may regain reputation gradually, but it cannot bypass the accountability mechanism, as detailed in Sec.~\ref{subsec:impact of interactions}.
+
+\subsection{Impact of Interactions and Ratings}
+\label{subsec:impact of interactions}
+The novelty of our framework is the fine-grained impact that interactions and rating reports have on the network.
+In particular, a positive (resp.\ negative) effective feedback signal about node $j$ affects both the endorsement confidence of the endorsement relationships directed towards $j$ and the entire reputation network by ``backwards propagating'' these rewards (and penalties) to $j$'s endorsers recursively.
+At the same time, unreliable raters can be held accountable through their reporting reliability scores.
+
+In our framework, every single interaction between \(i\) and \(j\) can result in a reported feedback score from \(i\) to \(j\) in the range $[-10, 10]$.
+Positive reports are aggregated into the cumulative reported positive feedback $\tilde{p}_{ij}$, and the absolute values of negative reports are aggregated into the cumulative reported negative feedback $\tilde{n}_{ij}$.
+The row-wise trustworthiness matrix \(T\) is obtained by filtering the reported feedback matrix with \(q_i\), as in Eq.~\eqref{eq:reliability_adjusted_trustworthiness}.
+For backward propagation signals, we use the negative and positive credibility weights in Eqs.~\eqref{eq:negative_rating_credibility}--\eqref{eq:positive_rating_credibility} to obtain effective feedback:
+\begin{small}
+\begin{align}
+    n^-_{ij} &= \omega_i^- \tilde{n}_{ij}, \label{eq:effective_negative_feedback}\\
+    p^+_{ij} &= \omega_i^+ \tilde{p}_{ij}. \label{eq:effective_positive_feedback}
+\end{align}
+\end{small}
+For the posterior variance of the reliability-adjusted trustworthiness layer, RepuLink continues to use the continuous counts $\bar{\mathcal{P}}_j$ and $\bar{\mathcal{N}}_j$ defined in Sec.~\ref{subsec:reputation_function}.
+For BEPP and BERP, however, the negative and positive backward channels are:
+\begin{small}
+\begin{equation}
+    \mathcal{N}^-_j = \sum_i n^-_{ij},
+    \quad
+    \mathcal{P}^+_j = \sum_i p^+_{ij}.
+    \label{eq:effective_feedback}
+\end{equation}
+\end{small}
+Thus, negative reports are smoothly downweighted by reporting reliability in the negative channel $\mathcal{N}^-$, whereas positive reports must pass the BERP reliability threshold before entering the positive reward channel $\mathcal{P}^+$.
+In the rest of this subsection, we show: (i)~how penalties and rewards affect the endorsement confidence for each endorsement relationship (by updating the matrix $E$), (ii)~how to define a ``backwards propagation'' reputation penalty vector $\pi$ and a corresponding reputation reward vector $\rho$, and (iii)~how reporting accountability introduces an additional rater penalty vector $\psi$.
+Note that the penalty vector $\pi$ and reward vector $\rho$ are computed using the \emph{current} endorsement matrix $E$ before it is updated, so that accountability reflects the endorsement decisions as they stood when the interactions and reports occurred.
+
+\noindent
+\textbf{Penalties for Negative Interactions.} If node $j$ receives reliable negative feedback, penalties are applied as follows:
+
+\noindent
+\textit{Step 1: Endorsement Penalty Signal.}
+To incorporate the impact of negative feedback on endorsements, we first quantify the aggregated effective negative feedback for each node.
+The total effective negative feedback score for a node $j$, denoted $\mathcal{N}^-_j$, is the sum of all credibility-weighted negative feedback it has received:
+$\mathcal{N}^-_j := \sum_i n^-_{ij} = \sum_i \omega_i^- \tilde{n}_{ij}$.
+These scores constitute a vector $\mathcal{N}^- \in \mathbb{R}^N$.
+An \textit{endorsement penalty signal} is defined as:
+$g(\mathcal{N}^-_{j}) = e^{-\beta\cdot \mathcal{N}^-_{j}}, \quad \beta > 0,$
+where $\beta$ is the penalty sensitivity coefficient.
+This function ensures that the penalty signal decreases exponentially as $\mathcal{N}^-_{j}$ increases.
+
+\noindent
+\textit{Step 2: Backward Endorsement Penalty Propagation.}
+The endorsers of misbehaving nodes are penalized via the BEPP accountability mechanism.
+Let \( \pi \in \mathbb{R}^{N} \) denote an \emph{endorser penalty vector}, where \( \pi_i \) represents the total penalty to node \( i \) due to the misbehavior of its direct and indirect endorsees.
+The penalty is propagated upstream through the endorsement chain, discounting at each hop.
+We calculate the reputation penalty via a multi-hop recursive formulation:
+\begin{small}
+\begin{align*}
+\pi
+&= \gamma E (\mathbf{1}-g(\mathcal{N}^-)) + \gamma^2 E^2 (\mathbf{1}-g(\mathcal{N}^-)) + \gamma^3 E^3 (\mathbf{1}-g(\mathcal{N}^-)) + \cdots \\
+&= \sum_{k=1}^{K} \gamma^k E^k (\mathbf{1}-g(\mathcal{N}^-)) \approx \gamma E (I_N - \gamma E)^{-1} (\mathbf{1}-g(\mathcal{N}^-)), \numberthis
+\label{eq:endorser penalty}
+\end{align*}
+\end{small}
+where \(I_N\) is the \(N \times N\) identity matrix, \( \gamma \in (0,1) \) is the discount factor that controls the decay of the penalty with increasing distance from the direct endorsers, and \( k \) denotes the number of hops in the endorsement network over which the penalty is propagated.
+In practice, the series is truncated at $K$ steps; as $K \to \infty$, the closed-form expression $\gamma E(I_N - \gamma E)^{-1}(\cdot)$ is recovered exactly.
+The truncation error bound is analyzed in Appendix~\ref{sec:convergence speed analysis}.
+This formulation enables the penalty to propagate recursively through chains of endorsements, assigning greater responsibility to direct endorsers while diminishing the influence of indirect ones.
+
+For iterative computation, we introduce a convergence threshold \( \delta \) to stop the recursion when updates become negligible.
+Specifically, if \( \pi^{(k)} \) denotes the penalty vector at iteration \( k \), the iterative process is terminated once:
+$\|\pi^{(k+1)} - \pi^{(k)}\|_1 < \delta,$
+where \( \delta \) is a small positive constant.
+Alternatively, the propagation process can be terminated once the predefined maximum iteration bound $K$ is reached, ensuring that the recursive computation remains computationally feasible.
+This also applies to the backward endorsement reward propagation.
+
+\noindent
+\textbf{Rewards for Positive Interactions.}
+While penalizing endorsers for poor endorsements improves accountability, it is equally important to reward those who endorse high-performing nodes.
+We now introduce the backward endorsement reward propagation (BERP) mechanism, designed to incentivize nodes to endorse those who are likely to bring positive impact to the network.
+If node $j$ receives reliable positive feedback, the rewards are applied to both high-performing nodes and their corresponding endorsers:
+
+\noindent
+\textit{Step 1: Endorsement Reward Signal.}
+We use $\mathcal{P}^+ \in \mathbb{R}^{N}$ to denote the accumulated effective positive feedback score vector used by BERP, where
+$\mathcal{P}^+_j := \sum_i p^+_{ij} = \sum_i \omega_i^+ \tilde{p}_{ij}$
+denotes the accumulated effective positive feedback score of node $j$.
+The \textit{endorsement reward signal} function is defined as:
+$r(\mathcal{P}^+_{j}) = 2 - e^{-\lambda \cdot \mathcal{P}^+_j}, \quad \lambda > 0$,
+where \( \lambda \) is a reward sensitivity coefficient.
+
+\noindent
+\textit{Step 2: Backward Endorsement Reward Propagation.}
+The endorsers of high-performing nodes are rewarded by the BERP incentive mechanism.
+Let \( \rho \in \mathbb{R}^{N} \) denote the reputation reward vector, where \( \rho_k \) represents the total reward to node \( k \) due to the positive behavior of its endorsees.
+The endorsement reward signal is propagated upstream through the endorsement network, discounting at each hop.
+Let \( r(\mathcal{P}^+) \in \mathbb{R}^N \) be the endorsement reward signal vector.
+The recursive backward endorsement reward vector \( \rho \in \mathbb{R}^N \) is:
+\begin{small}
+\begin{align*}
+\rho
+&= \gamma E (r(\mathcal{P}^+)-\mathbf{1}) + \gamma^2 E^2 (r(\mathcal{P}^+)-\mathbf{1})  + \gamma^3 E^3 (r(\mathcal{P}^+)-\mathbf{1}) + \cdots \\
+&= \sum_{k=1}^{K} \gamma^k E^k (r(\mathcal{P}^+)-\mathbf{1}) \approx \gamma E (I_N - \gamma E)^{-1} (r(\mathcal{P}^+)-\mathbf{1}), \numberthis
+\label{eq:endorser rewards}
+\end{align*}
+\end{small}
+where \( \gamma \in (0,1) \) is the discount factor that controls the decay of the reward with increasing distance from the direct endorsers.
+As with BEPP, the series is truncated at $K$ steps in practice, with the exact closed-form recovered as $K \to \infty$.
+
+\noindent
+\textbf{Penalties for Dishonest Reporting.}
+BEPP penalizes endorsers of nodes that receive reliable negative feedback, but it does not by itself identify whether a rater has reported honestly.
+The reporting layer therefore introduces a separate rater accountability term.
+Let \( \psi \in \mathbb{R}^{N} \) denote a \emph{rater penalty vector}, where \( \psi_i \) represents the penalty applied to node \(i\) for unreliable reporting.
+We define:
+\begin{small}
+\begin{equation}
+    \psi_i = \lambda_F (1-q_i), \quad \lambda_F \geq 0,
+    \label{eq:rater_penalty}
+\end{equation}
+\end{small}
+where $\lambda_F$ controls the strength of direct reporting accountability.
+If a system only wants to downweight unreliable reports without directly penalizing raters, it can set $\lambda_F=0$.
+When all reports are trusted or no reporting accountability is enabled, $q_i=1$ and $\psi_i=0$, so the model reduces to the original RepuLink update.
+
+\noindent
+\textbf{Endorsement Updating.}
+After the penalties and rewards are calculated, RepuLink updates the endorsement confidence from endorsers towards endorsees across the network.
+Ideally, the endorsement can be manually adjusted by network users themselves, or updated based on the endorsement penalty/reward signals.
+Here, we focus on the latter and introduce the automatic update strategy.
+Let $g(\mathcal{N}^-)$ be the column vector derived by applying the function $g$ element-wise to each component of $\mathcal{N}^-$, and let $r(\mathcal{P}^+)$ be the corresponding reliability-gated BERP reward signal.
+The adjusted endorsement matrix $E'$ is computed as:
+$E' = E \circ (\mathbf{1} \cdot (g(\mathcal{N}^-) \circ r(\mathcal{P}^+))^\top)$
+(adjustments based on both negative and positive effective feedback),
+where $\mathbf{1}$ is an $N \times 1$ column vector of ones, $(g(\mathcal{N}^-) \circ r(\mathcal{P}^+))^\top$ is the transpose of $g(\mathcal{N}^-) \circ r(\mathcal{P}^+)$, and $\circ$ denotes the element-wise product.
+This operation effectively means each element $E'_{ij}$ is calculated as $E_{ij} \cdot g(\mathcal{N}^-_j) \cdot r(\mathcal{P}^+_j)$.
+By design, the penalty signal $g(\mathcal{N}^-_j) = e^{-\beta \mathcal{N}^-_j}$ maps to the interval $(0, 1)$: as node $j$ accumulates more reliable negative feedback, $g(\mathcal{N}^-_j)$ decreases toward zero, thereby \emph{shrinking} the endorsement confidence directed at $j$.
+Conversely, the reward signal $r(\mathcal{P}^+_j) = 2 - e^{-\lambda \mathcal{P}^+_j}$ maps to the interval $(1, 2)$: as node $j$ accumulates positive feedback from sufficiently reliable raters, $r(\mathcal{P}^+_j)$ increases toward~2, thereby \emph{amplifying} the endorsement confidence.
+When these two signals are combined multiplicatively, the effective scaling factor $g(\mathcal{N}^-_j) \cdot r(\mathcal{P}^+_j)$ falls in the interval $(0, 2)$, allowing endorsement confidence to be reduced, maintained, or strengthened depending on the balance between reliable negative feedback and reliability-gated positive feedback that the endorsee has received.
+Subsequently, the updated endorsement matrix $E'$ is re-normalized using Eq.~\eqref{eq:normalized_endorsement}.
+
+With the updated endorsement matrix \( E \) established, and the endorser penalty vector \( \pi \), rater penalty vector \( \psi \), and reward vector \( \rho \) defined, all necessary components for determining the final reputation scores for the subsequent time slot are available.
+
+\subsection{Reputation Updating}
+\label{subsec:Reputation_Updating}
+RepuLink updates reputation at the end of each time slot.
+Within a slot, interactions first occur, ratings are submitted and committed to the append-only log, a subset of ratings is audited against available interaction evidence, and then the reputation update is computed after feedback has been filtered by reporting reliability.
+This slot-level settlement model ensures that unreliable ratings are downweighted before they can affect trustworthiness, BEPP, or BERP.
+
+The iterative reputation update process (as illustrated in Alg.~\ref{alg:iterative_reputation_update}) starts by updating reporting reliability from audit evidence (Line~4, using Eq.~\eqref{eq:reporting_reliability}) and normalizing reported feedback (Line~5, using Eqs.~\eqref{eq:reported_feedback} and~\eqref{eq:normalized_feedback}).
+Next, the reliability-adjusted trustworthiness matrix \(T\) is computed (Line~6, Eq.~\eqref{eq:reliability_adjusted_trustworthiness}), the negative and positive credibility vectors $\omega^-$ and $\omega^+$ are formed (Line~7, Eqs.~\eqref{eq:negative_rating_credibility}--\eqref{eq:positive_rating_credibility}), and the negative and positive backward channels $\mathcal{N}^-$ and $\mathcal{P}^+$ are computed (Line~8, Eq.~\eqref{eq:effective_feedback}).
+The endorsement penalty and reward signals are computed, followed by the backward propagation vectors $\pi$ and $\rho$ (Lines~9--10), both based on the \emph{current} endorsement matrix $E$ before it is updated.
+The rater penalty vector $\psi$ is then computed from reporting reliability (Line~11).
+The endorsement matrix is adjusted to reflect endorsee performance (Line~12).
+A forward propagation step computes the intermediate reputation vector $\hat{R}^{(t+1)}$ using the updated trustworthiness $T$ and the updated endorsement matrix $E$ (Line~13, Eq.~\eqref{eq:reputation}).
+Subsequently, the backward propagation and reporting-accountability adjustments are applied: penalties $\pi$ and $\psi$ are subtracted and rewards $\rho$ are added to yield the adjusted vector $\tilde{R}^{(t+1)} = \hat{R}^{(t+1)} - \pi - \psi + \rho$ (Line~14).
+Finally, this adjusted vector is normalized (Line~15, Eq.~\eqref{eq:reputation_normalization}) to produce the definitive and consistently-scaled reputation scores \( R^{(t+1)} \) for the current time slot.
+
+
+
+\begin{algorithm}[t]
+\caption{Iterative Reputation Update}
+\label{alg:iterative_reputation_update}
+\begin{algorithmic}[1]
+    \State \textbf{Input:} $R^{(t)}$, $E$, $\mathcal{F}$, audit evidence
+    \State \textbf{Parameters:} $\alpha$, $c$, $q_{\min}$, $\eta$, $\tau_B$, $\lambda_F$
+    \State \textbf{Output:} $R^{(t+1)}$
+    \State $q \gets \text{Reporting Reliability}$ \Comment{Eq.~\eqref{eq:reporting_reliability}}
+    \State $F \gets \text{Normalized Reported Feedback}$ \Comment{Eqs.~\eqref{eq:reported_feedback}, \eqref{eq:normalized_feedback}}
+    \State $T \gets \text{Reliability-Adjusted Trustworthiness}(F,q)$ \Comment{Eq.~\eqref{eq:reliability_adjusted_trustworthiness}}
+    \State $\omega^-, \omega^+ \gets \text{Rating Credibilities}(q,R^{(t)},\tau_B)$ \Comment{Eqs.~\eqref{eq:negative_rating_credibility}, \eqref{eq:positive_rating_credibility}}
+    \State $\mathcal{N}^-, \mathcal{P}^+ \gets \text{Effective Feedback}(\mathcal{F},\omega^-,\omega^+)$ \Comment{Eq.~\eqref{eq:effective_feedback}}
+    \State $g(\mathcal{N}^-), r(\mathcal{P}^+) \gets \text{Endorsement Penalty/Reward Signals}$
+    \State $\pi, \rho \gets \text{Endorsement Penalty/Reward}$ \Comment{Eqs.~\eqref{eq:endorser penalty}, \eqref{eq:endorser rewards}}
+    \State $\psi \gets \text{Rater Penalty}(q)$ \Comment{Eq.~\eqref{eq:rater_penalty}}
+    \State $E \gets \text{Endorsement Updating}(g(\mathcal{N}^-), r(\mathcal{P}^+))$
+    \State $\hat{R}^{(t+1)} \gets \text{Forward Propagation with Latest}(T, E, R^{(t)})$ \Comment{Eq.~\eqref{eq:reputation}}
+    \State $\tilde{R}^{(t+1)} \gets \hat{R}^{(t+1)} - \pi - \psi + \rho$ \quad \text{Apply Penalty/Reward}
+    \State $R^{(t+1)} \gets \text{Reputation Normalization}(\tilde{R}^{(t+1)}, c)$ \Comment{Eq.~\eqref{eq:reputation_normalization}}
+    \State \Return $R^{(t+1)}$
+\end{algorithmic}
+\end{algorithm}
+
+Fig.~\ref{fig:simulation_example} exemplifies the RepuLink operational cycle using a four-node, 50-interaction scenario.
+Initially, submitted positive and negative feedback scores are recorded in $\mathcal{F}$, while auditable interaction evidence in $\mathcal{I}$ is used to update reporting reliability when reports are audited.
+The resulting reliability-adjusted trustworthiness matrix \(T\) is computed via Eqs.~\eqref{eq:reported_feedback}--\eqref{eq:reliability_adjusted_trustworthiness}.
+Concurrently, the endorsement matrix \(E\) is adjusted to an effective form \(E'\) by incorporating penalties and rewards that reflect individual \textit{endorsee} performance based on effective feedback.
+Subsequently, \textit{endorser}-specific penalty (\(\pi\), from Eq.~\eqref{eq:endorser penalty}), reporting penalty (\(\psi\), from Eq.~\eqref{eq:rater_penalty}), and reward (\(\rho\), from Eq.~\eqref{eq:endorser rewards}) vectors are computed.
+These derived components---\(T\), \(E'\), \(\pi\), \(\psi\), and \(\rho\)---are then integrated to determine the final reputations: a forward propagation step computes an intermediate reputation using \(T\) and \(E'\) via Eq.~\eqref{eq:reputation}, after which the backward adjustments $\pi$, $\psi$, and $\rho$ are applied, and the result is normalized (Eq.~\eqref{eq:reputation_normalization}) to yield the updated reputation vector \(R^{(t+1)}\).
+
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=0.8\linewidth]{figures/simulation_example.pdf}
+    \caption{RepuLink simulation with 50 random interactions.}
+    \label{fig:simulation_example}
+\end{figure}
